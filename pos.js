@@ -117,6 +117,29 @@ function posCfg() {
   return { ...POS_DEFAULTS, ...p, shop, wholePrices: p.wholePrices || {}, users: p.users || [], activity: p.activity || [] };
 }
 
+/* Wadai v135 inatuma kila mauzo/stock kama hati ndogo "chg_*" (mabadiliko tu), kisha inazikusanya baadaye.
+   POS inaziweka juu ya orodha kubwa ili stock hapa iwe sahihi papo hapo. */
+const _CHG = {};
+function chgOverlay(docs) {
+  const ts = (x) => (x.ts == null ? Infinity : typeof x.ts === "number" ? x.ts : (x.ts.seconds || 0) * 1e6 + Math.floor((x.ts.nanoseconds || 0) / 1000));
+  const ids = Object.keys(docs).filter((id) => id.startsWith("chg_"));
+  Object.keys(_CHG).forEach((id) => { if (!docs[id]) delete _CHG[id]; });
+  if (!ids.length) return;
+  const all = {};
+  ids.sort((a, b) => ts(docs[a]) - ts(docs[b]) || (a < b ? -1 : 1)).forEach((id) => {
+    if (!_CHG[id]) { try { _CHG[id] = JSON.parse(docs[id].j || "{}"); } catch (e) { _CHG[id] = {}; } }
+    Object.keys(_CHG[id]).forEach((f) => {
+      const p = all[f] || (all[f] = { ups: {}, dels: {} }), c = _CHG[id][f];
+      Object.keys(c.ups || {}).forEach((k) => { p.ups[k] = c.ups[k]; delete p.dels[k]; });
+      Object.keys(c.dels || {}).forEach((k) => { p.dels[k] = 1; delete p.ups[k]; });
+    });
+  });
+  SHARED.forEach((f) => {
+    const p = all[f]; if (!p) return;
+    D[f] = (D[f] || []).filter((x) => !(x && (p.dels[x.id] || p.ups[x.id]))).concat(Object.values(p.ups));
+  });
+}
+
 function startListening() {
   const _DOCS = {};
   colRef.onSnapshot({ includeMetadataChanges: true }, (snap) => {
@@ -149,6 +172,7 @@ function startListening() {
         D[f] = main[f] || [];
       }
     });
+    chgOverlay(docs);
     D.settings = main.settings || {};
     const pick = (pre) => Object.keys(docs).filter((id) => id.startsWith(pre)).map((id) => docs[id]);
     // mauzo yaliyofutwa KABISA kwenye Wadai (purged): yanabaki kwa ajili ya stock tu, hayaonekani popote
